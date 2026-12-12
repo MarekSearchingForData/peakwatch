@@ -1,0 +1,64 @@
+{
+ "encoder_A": "sentence-transformers/all-mpnet-base-v2",
+ "encoder_B": "BAAI/bge-base-en-v1.5",
+ "lm": "HuggingFaceTB/SmolLM2-135M",
+ "train_steps": 3285,
+ "examples_seen": 26280,
+ "soft_tokens": 4,
+ "loss_per_token": {
+  "no_vector": 5.109,
+  "A_native": 3.769,
+  "B_rotated": 3.795,
+  "B_raw": 4.632,
+  "A_wrong_function": 4.197
+ },
+ "generated_text_finds_true_docstring": {
+  "A_native": {
+   "top1": 0.193,
+   "top5": 0.473
+  },
+  "B_rotated": {
+   "top1": 0.18,
+   "top5": 0.453
+  },
+  "A_wrong_function": {
+   "top1": 0.02,
+   "top5": 0.147
+  }
+ },
+ "chance_top1": 0.0067,
+ "samples": {
+  "true": [
+   "There is a syllable boundary within a sequence VV of two nonidentical",
+   "An agglutination diphthong that ends in /u, y/ usually contains a",
+   "If a (V)VVV-sequence contains a VV-sequence that could be an /i/-final",
+   "If a VVV-sequence contains a long vowel, there is a syllable boundary",
+   "If a VVV-sequence does not contain a potential /i/-final diphthong,",
+   "Run the necessary methods in the correct order"
+  ],
+  "A_native": [
+   "Vowel-syllable-splitting",
+   "The vowel in a syllable with a syllable-final -u.",
+   "The vowel in a syllable with a vowel in the preceding syllable.",
+   "A syllable with a vowel in the syllable before it.",
+   "Vowel-syllable-splitting.",
+   "This script will run the experiment."
+  ],
+  "B_rotated": [
+   "The function is a synonym of the function",
+   "Ways to make a syllable with a syllable-final vowel",
+   "The <i>-</i>-<i>-</i>-<i>",
+   "A tuple of two or more tuples of the form (x, y) where x and y are",
+   "The function is used to determine whether a given string is a valid syllable.",
+   "Performs the given action."
+  ],
+  "A_wrong_function": [
+   "Get the device's hardware hardware address",
+   "Vowel-syllable-splitting",
+   "The vowel in a syllable with a syllable-final -u.",
+   "The vowel in a syllable with a vowel in the preceding syllable.",
+   "A syllable with a vowel in the syllable before it.",
+   "Vowel-syllable-splitting."
+  ]
+ }
+}

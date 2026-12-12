@@ -67,3 +67,40 @@ python softtoken.py sentence-transformers/all-mpnet-base-v2 BAAI/bge-base-en-v1.
 ```
 
 Results are written to `softtoken_results.json`.
+
+### Run 1 (superseded: flawed evaluation)
+
+SmolLM2-135M reader, 4 soft tokens, 3,285 training steps on CPU, one seed.
+Raw output in `softtoken_results_v1.json`.
+
+| Condition | Loss per token | Generated text finds true docstring, top-1 / top-5 of 150 |
+|---|---|---|
+| no vector | 5.109 | |
+| encoder A, native | 3.769 | 19.3% / 47.3% |
+| encoder B, rotated into A's space | 3.795 | 18.0% / 45.3% |
+| encoder B, not rotated | 4.632 | |
+| encoder A, neighbouring function's vector | 4.197 | 2.0% / 14.7% |
+
+An independent review found these problems with the evaluation:
+
+- The wrong-function control used the adjacent test item, and 240 of 300
+  adjacent items come from the same file, so the control was too strong.
+- The split was by position, not by repository: 137 of 300 test items share a
+  repository with training items and 14 test docstrings appear in training.
+- The judge for generated text was encoder A itself.
+- "No vector" is not a fair baseline, because the trained map also learns a
+  generic docstring-style prefix.
+- The generated text is on topic but not correct.
+- Both encoders are BERT-family and encoder A was probably trained on
+  CodeSearchNet, so "unrelated encoders" is overstated.
+- One seed, and training had not converged.
+
+What run 1 supports: the vector carries function-specific signal that the
+reader uses, and a rotation from the second encoder loses almost none of it.
+It does not show correct docstrings or generalisation to unseen repositories.
+
+### Run 2
+
+Same script after fixes: split by repository, duplicate docstrings removed, a
+random other function as the control, a mean-vector baseline, and a third
+model as judge. Results are appended below when the run finishes.

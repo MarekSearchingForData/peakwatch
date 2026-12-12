@@ -21,7 +21,8 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 ENC_A, ENC_B = sys.argv[1], sys.argv[2]
 TRAIN_MIN = float(sys.argv[3]) if len(sys.argv) > 3 else 22
 LM = "HuggingFaceTB/SmolLM2-135M"
-N_TRAIN, N_TEST, N_GEN = (64, 50, 50) if os.environ.get("SMOKE") else (6000, 300, 150)
+JUDGE = "sentence-transformers/all-MiniLM-L12-v2"  # a third model scores the generated text
+N_TOTAL, N_TEST, N_GEN = (200, 60, 40) if os.environ.get("SMOKE") else (6300, 400, 150)
 K, MAX_T, BATCH, LR = 4, 24, 8, 2e-3
 torch.manual_seed(0)
 torch.set_num_threads(os.cpu_count())
@@ -29,16 +30,17 @@ torch.set_num_threads(os.cpu_count())
 
 def load_pairs(n):
     ds = load_dataset("code-search-net/code_search_net", "python", split="train", streaming=True)
-    docs, codes = [], []
+    docs, codes, repos = [], [], []
     for r in ds:
         full = r["func_documentation_string"]
         d, c = full.strip().split("\n")[0].strip(), r["func_code_string"]
         if 20 <= len(d) <= 200 and len(c) <= 2000:
             docs.append(d)
             codes.append(c.replace(full, ""))  # the encoder must not see the answer
+            repos.append(r["repository_name"])
         if len(docs) == n:
             break
-    return docs, codes
+    return docs, codes, repos
 
 
 def embed(name, texts, tag):
@@ -60,15 +62,37 @@ def centre_norm(x, mean):
 
 
 def main():
-    docs, codes = load_pairs(N_TRAIN + N_TEST)
-    tr, te = slice(0, N_TRAIN), slice(N_TRAIN, N_TRAIN + N_TEST)
+    global N_GEN
+    docs, codes, repos = load_pairs(N_TOTAL)
     A, B = embed(ENC_A, codes, "A_code"), embed(ENC_B, codes, "B_code")
+    # split by repository; drop test docstrings that are duplicated or also appear in training
+    rng = np.random.default_rng(0)
+    test_repos, n = set(), 0
+    for r in rng.permutation(sorted(set(repos))):
+        if n >= N_TEST:
+            break
+        test_repos.add(r)
+        n += repos.count(r)
+    tr = np.array([i for i, r in enumerate(repos) if r not in test_repos])
+    train_docs, seen, te = {docs[i] for i in tr}, set(), []
+    for i, r in enumerate(repos):
+        if r in test_repos and docs[i] not in train_docs and docs[i] not in seen:
+            seen.add(docs[i])
+            te.append(i)
+    te = np.array(te)[rng.permutation(len(te))]
+    N_TRAIN, n_test, n_gen = len(tr), len(te), min(N_GEN, len(te))
+    tr_docs, test_docs = [docs[i] for i in tr], [docs[i] for i in te]
+    print(f"train {N_TRAIN}, test {n_test} from {len(test_repos)} held-out repos", flush=True)
     A_tr, B_tr = centre_norm(A[tr], A[tr].mean(0)), centre_norm(B[tr], B[tr].mean(0))
     A_te, B_te = centre_norm(A[te], A[tr].mean(0)), centre_norm(B[te], B[tr].mean(0))
     R, _ = orthogonal_procrustes(B_tr, A_tr)  # B space -> A space, fitted on training functions only
     f32 = lambda a: torch.tensor(a, dtype=torch.float32)
+    perm = rng.permutation(n_test)
+    while (perm == np.arange(n_test)).any():
+        perm = rng.permutation(n_test)
     V = {"A_native": f32(A_te), "B_rotated": f32(B_te @ R), "B_raw": f32(B_te),
-         "A_wrong_function": f32(np.roll(A_te, 1, axis=0))}
+         "A_random_other_function": f32(A_te[perm]),
+         "mean_vector": torch.zeros(n_test, A.shape[1])}  # zero after centring = the training mean
     A_tr = f32(A_tr)
 
     tok = AutoTokenizer.from_pretrained(LM)
@@ -102,7 +126,7 @@ def main():
     t0, step, run = time.time(), 0, None
     while time.time() - t0 < TRAIN_MIN * 60:
         idx = torch.randint(0, N_TRAIN, (BATCH,))
-        loss, _ = loss_for(A_tr[idx], [docs[i] for i in idx])
+        loss, _ = loss_for(A_tr[idx], [tr_docs[i] for i in idx])
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -113,13 +137,13 @@ def main():
     print(f"trained {step} steps, {step*BATCH} examples seen", flush=True)
 
     out = {"encoder_A": ENC_A, "encoder_B": ENC_B, "lm": LM, "train_steps": step,
-           "examples_seen": step * BATCH, "soft_tokens": K}
-    test_docs = docs[te]
+           "examples_seen": step * BATCH, "soft_tokens": K, "judge": JUDGE,
+           "n_train": N_TRAIN, "n_test": n_test, "held_out_repos": len(test_repos)}
 
     @torch.no_grad()
     def nll(v):
         tot, n = 0.0, 0
-        for i in range(0, N_TEST, 50):
+        for i in range(0, n_test, 50):
             l, c = loss_for(None if v is None else v[i:i + 50], test_docs[i:i + 50])
             tot, n = tot + l.item() * c, n + c
         return round(tot / n, 3)
@@ -128,15 +152,16 @@ def main():
     print(json.dumps(out["loss_per_token"]), flush=True)
 
     # generation: does the text the model writes identify the right function?
-    judge = SentenceTransformer(ENC_A, device="cpu")
+    N_GEN = n_gen
+    judge = SentenceTransformer(JUDGE, device="cpu")
     truth = judge.encode(test_docs[:N_GEN], convert_to_numpy=True, normalize_embeddings=True)
     out["generated_text_finds_true_docstring"], samples = {}, {}
     tok.padding_side = "left"
-    for name in ("A_native", "B_rotated", "A_wrong_function"):
+    for name in ("A_native", "B_rotated", "A_random_other_function", "mean_vector"):
         texts = []
         with torch.no_grad():
             for i in range(0, N_GEN, 50):
-                pre = prefix(V[name][i:i + 50])
+                pre = prefix(V[name][i:min(i + 50, N_GEN)])
                 ids = lm.generate(inputs_embeds=pre, attention_mask=torch.ones(pre.shape[:2], dtype=torch.long),
                                   max_new_tokens=20, do_sample=False, pad_token_id=tok.eos_token_id)
                 texts += [t.strip() for t in tok.batch_decode(ids, skip_special_tokens=True)]
