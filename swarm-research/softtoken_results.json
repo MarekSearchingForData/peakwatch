@@ -1,0 +1,81 @@
+{
+ "encoder_A": "sentence-transformers/all-mpnet-base-v2",
+ "encoder_B": "BAAI/bge-base-en-v1.5",
+ "lm": "HuggingFaceTB/SmolLM2-135M",
+ "train_steps": 3423,
+ "examples_seen": 27384,
+ "soft_tokens": 4,
+ "judge": "sentence-transformers/all-MiniLM-L12-v2",
+ "n_train": 5880,
+ "n_test": 394,
+ "held_out_repos": 12,
+ "loss_per_token": {
+  "no_vector": 5.179,
+  "A_native": 4.134,
+  "B_rotated": 4.146,
+  "B_raw": 5.029,
+  "A_random_other_function": 4.914,
+  "mean_vector": 5.047
+ },
+ "generated_text_finds_true_docstring": {
+  "A_native": {
+   "top1": 0.213,
+   "top5": 0.413
+  },
+  "B_rotated": {
+   "top1": 0.233,
+   "top5": 0.44
+  },
+  "A_random_other_function": {
+   "top1": 0.0,
+   "top5": 0.033
+  },
+  "mean_vector": {
+   "top1": 0.007,
+   "top5": 0.033
+  }
+ },
+ "chance_top1": 0.0067,
+ "samples": {
+  "true": [
+   "Save configuration file to xpc file.",
+   "Pop an event from the queue. The event in the queue with higher priority is popped before ones in lower priority.",
+   "Resample spectrum onto desired grid",
+   "Read current statistics from chassis.",
+   "Logs the provided error message to both the error logger and the debug logger logging",
+   "Called by HTMLParser.feed when text is found."
+  ],
+  "A_native": [
+   "Restart the program.",
+   "Trying to get the value of a variable.\n\n\n## Description\n\nThis function is used",
+   "Fragment the image to be resized",
+   "The contents of the contents of the contents of the contents of the contents of the contents of the contents",
+   "Log errors and messages.",
+   "Removes the tags from the given element."
+  ],
+  "B_rotated": [
+   "Save the configuration file",
+   "Remove the parent node from the list of children.\n\n\n## Example\n\n```\n///",
+   "Fully-stretched grid of points",
+   "Reads the data from the specified file.",
+   "Logs an error.",
+   "The document is not parsed."
+  ],
+  "A_random_other_function": [
+   "Remove the last child of the given element.",
+   "Train and predict",
+   "Returns a new instance of the Class",
+   "Sends a data packet to the socket.\n\nParameters:\n- s: The socket to",
+   "Closes the queue.",
+   "Return a list of the keys and values of the keys in the key-value pair."
+  ],
+  "mean_vector": [
+   "Returns the key for the given key in the given dictionary.",
+   "Returns the key for the given key in the given dictionary.",
+   "Returns the key for the given key in the given dictionary.",
+   "Returns the key for the given key in the given dictionary.",
+   "Returns the key for the given key in the given dictionary.",
+   "Returns the key for the given key in the given dictionary."
+  ]
+ }
+}

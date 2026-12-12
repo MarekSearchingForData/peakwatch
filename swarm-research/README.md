@@ -101,6 +101,52 @@ It does not show correct docstrings or generalisation to unseen repositories.
 
 ### Run 2
 
-Same script after fixes: split by repository, duplicate docstrings removed, a
+Same script after fixes: split by repository (5,880 training functions, 394
+test functions from 12 held-out repositories), duplicate docstrings removed, a
 random other function as the control, a mean-vector baseline, and a third
-model as judge. Results are appended below when the run finishes.
+model as judge. SmolLM2-135M reader, 4 soft tokens, 3,423 steps on CPU, one
+seed. Raw output in `softtoken_results.json`.
+
+| Condition | Loss per token | Generated text finds true docstring, top-1 / top-5 of 150 |
+|---|---|---|
+| no vector | 5.179 | |
+| mean vector | 5.047 | 0.7% / 3.3% |
+| encoder A, random other function | 4.914 | 0.0% / 3.3% |
+| encoder B, not rotated | 5.029 | |
+| encoder A, native | 4.134 | 21.3% / 41.3% |
+| encoder B, rotated into A's space | 4.146 | 23.3% / 44.0% |
+
+Chance top-1 is 0.7%. The standard error on each top-1 figure is about 3.4
+points, so A and rotated B are indistinguishable.
+
+Conclusion, as narrowly as the review allows: on held-out repositories, one
+vector through a linear map gives a frozen 135M model about 0.8 nats per token
+over a wrong-function vector, and its text identifies the right function about
+21% of the time against under 1% for the controls. A second encoder joined by
+a rotation performs the same with no retraining; without the rotation it is no
+better than the mean vector.
+
+The generated text carries the topic, not the content. Examples: "Log errors
+and messages." for a function that logs to both an error and a debug logger;
+"Restart the program." for one that saves a configuration file.
+
+Remaining caveats from the second review:
+
+- 12 test repositories, one seed, training not converged (train loss 3.12,
+  test 4.13).
+- Encoder A and the judge were both probably trained on CodeSearchNet pairs,
+  so the functions are held out for the reader but not for the encoder.
+- No trained constant-prefix baseline; the mean vector is out of distribution
+  for the map.
+- The rotation is fitted on paired data (the same functions through both
+  encoders).
+
+## Decision
+
+Vectors are good enough for routing and search, and specialists can be swapped
+through a rotation. One vector is not enough to do work that needs exact
+detail, such as code review. Design consequence: use vectors to find and
+route, and pass the actual text to the model that does the work.
+
+Worth testing next on a GPU: more soft tokens per function (16 to 64) and a
+larger reader, to find how many vectors it takes before the detail survives.
