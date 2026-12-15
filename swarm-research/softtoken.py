@@ -8,6 +8,7 @@ Swap test: vectors from a second, unrelated encoder are rotated into the first
 encoder's space and fed through the same map, with no retraining.
 
 Usage: python softtoken.py <encoder_A> <encoder_B> [train_minutes]
+Optional environment: LM (reader model), K (soft tokens), BATCH. Uses a GPU if PyTorch sees one.
 """
 import json, os, sys, time
 import numpy as np
@@ -20,10 +21,11 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 
 ENC_A, ENC_B = sys.argv[1], sys.argv[2]
 TRAIN_MIN = float(sys.argv[3]) if len(sys.argv) > 3 else 22
-LM = "HuggingFaceTB/SmolLM2-135M"
+LM = os.environ.get("LM", "HuggingFaceTB/SmolLM2-135M")
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
 JUDGE = "sentence-transformers/all-MiniLM-L12-v2"  # a third model scores the generated text
 N_TOTAL, N_TEST, N_GEN = (200, 60, 40) if os.environ.get("SMOKE") else (6300, 400, 150)
-K, MAX_T, BATCH, LR = 4, 24, 8, 2e-3
+K, MAX_T, BATCH, LR = int(os.environ.get("K", 4)), 24, int(os.environ.get("BATCH", 8)), 2e-3
 torch.manual_seed(0)
 torch.set_num_threads(os.cpu_count())
 
@@ -47,7 +49,7 @@ def embed(name, texts, tag):
     path = f"emb_{tag}.npy"
     if os.path.exists(path):
         return np.load(path)
-    m = SentenceTransformer(name, device="cpu")
+    m = SentenceTransformer(name, device=DEV)
     m.max_seq_length = 128
     t = time.time()
     x = m.encode(texts, batch_size=64, convert_to_numpy=True)
@@ -86,26 +88,26 @@ def main():
     A_tr, B_tr = centre_norm(A[tr], A[tr].mean(0)), centre_norm(B[tr], B[tr].mean(0))
     A_te, B_te = centre_norm(A[te], A[tr].mean(0)), centre_norm(B[te], B[tr].mean(0))
     R, _ = orthogonal_procrustes(B_tr, A_tr)  # B space -> A space, fitted on training functions only
-    f32 = lambda a: torch.tensor(a, dtype=torch.float32)
+    f32 = lambda a: torch.tensor(a, dtype=torch.float32, device=DEV)
     perm = rng.permutation(n_test)
     while (perm == np.arange(n_test)).any():
         perm = rng.permutation(n_test)
     V = {"A_native": f32(A_te), "B_rotated": f32(B_te @ R), "B_raw": f32(B_te),
          "A_random_other_function": f32(A_te[perm]),
-         "mean_vector": torch.zeros(n_test, A.shape[1])}  # zero after centring = the training mean
+         "mean_vector": torch.zeros(n_test, A.shape[1], device=DEV)}  # zero after centring = the training mean
     A_tr = f32(A_tr)
 
     tok = AutoTokenizer.from_pretrained(LM)
     tok.pad_token = tok.eos_token
     tok.padding_side = "right"
-    lm = AutoModelForCausalLM.from_pretrained(LM, torch_dtype=torch.float32).eval()
+    lm = AutoModelForCausalLM.from_pretrained(LM, torch_dtype=torch.float32).to(DEV).eval()
     for p in lm.parameters():
         p.requires_grad_(False)
     emb = lm.get_input_embeddings()
     H = emb.embedding_dim
     scale = emb.weight.norm(dim=1).mean().item() / H ** 0.5
-    proj = nn.Sequential(nn.Linear(A_tr.shape[1], K * H), nn.Unflatten(1, (K, H)), nn.LayerNorm(H))
-    prompt = tok("\nDocstring:", return_tensors="pt", add_special_tokens=False).input_ids
+    proj = nn.Sequential(nn.Linear(A_tr.shape[1], K * H), nn.Unflatten(1, (K, H)), nn.LayerNorm(H)).to(DEV)
+    prompt = tok("\nDocstring:", return_tensors="pt", add_special_tokens=False).input_ids.to(DEV)
 
     def prefix(v):
         n = len(v) if v is not None else 1
@@ -114,10 +116,10 @@ def main():
 
     def loss_for(v, texts):
         enc = tok([t + tok.eos_token for t in texts], padding=True, truncation=True,
-                  max_length=MAX_T, return_tensors="pt", add_special_tokens=False)
+                  max_length=MAX_T, return_tensors="pt", add_special_tokens=False).to(DEV)
         pre = prefix(v) if v is not None else prefix(None).expand(len(texts), -1, -1)
         x = torch.cat([pre, emb(enc.input_ids)], 1)
-        ones = torch.ones(len(texts), pre.shape[1], dtype=torch.long)
+        ones = torch.ones(len(texts), pre.shape[1], dtype=torch.long, device=DEV)
         labels = torch.cat([ones * -100, enc.input_ids.masked_fill(enc.attention_mask == 0, -100)], 1)
         out = lm(inputs_embeds=x, attention_mask=torch.cat([ones, enc.attention_mask], 1), labels=labels)
         return out.loss, int((labels != -100).sum())
@@ -137,7 +139,7 @@ def main():
     print(f"trained {step} steps, {step*BATCH} examples seen", flush=True)
 
     out = {"encoder_A": ENC_A, "encoder_B": ENC_B, "lm": LM, "train_steps": step,
-           "examples_seen": step * BATCH, "soft_tokens": K, "judge": JUDGE,
+           "examples_seen": step * BATCH, "soft_tokens": K, "device": DEV, "judge": JUDGE,
            "n_train": N_TRAIN, "n_test": n_test, "held_out_repos": len(test_repos)}
 
     @torch.no_grad()
@@ -153,7 +155,7 @@ def main():
 
     # generation: does the text the model writes identify the right function?
     N_GEN = n_gen
-    judge = SentenceTransformer(JUDGE, device="cpu")
+    judge = SentenceTransformer(JUDGE, device=DEV)
     truth = judge.encode(test_docs[:N_GEN], convert_to_numpy=True, normalize_embeddings=True)
     out["generated_text_finds_true_docstring"], samples = {}, {}
     tok.padding_side = "left"
@@ -162,7 +164,7 @@ def main():
         with torch.no_grad():
             for i in range(0, N_GEN, 50):
                 pre = prefix(V[name][i:min(i + 50, N_GEN)])
-                ids = lm.generate(inputs_embeds=pre, attention_mask=torch.ones(pre.shape[:2], dtype=torch.long),
+                ids = lm.generate(inputs_embeds=pre, attention_mask=torch.ones(pre.shape[:2], dtype=torch.long, device=DEV),
                                   max_new_tokens=20, do_sample=False, pad_token_id=tok.eos_token_id)
                 texts += [t.strip() for t in tok.batch_decode(ids, skip_special_tokens=True)]
         g = judge.encode(texts, convert_to_numpy=True, normalize_embeddings=True)
